@@ -1,2 +1,2 @@
 # Buhat-AI
-This project will be developing an application where it let's multiple AI models communicate with each other or to form a team to develop a functionable software application.
+An application where it lets multiple AI models communicate with each other forming a development team to make a functionable software application.
