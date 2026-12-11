@@ -10,8 +10,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from devbridge.async_database import get_async_session
-from devbridge.auth import check_project_access, verify_api_key
-from devbridge.models import Execution, ExecutionLog, ExecutionStage, ExecutionStatus, Project, Task, TaskStatus
+from devbridge.auth import _check_project_access_impl, check_project_access, require_user, verify_api_key
+from devbridge.models import ApiKey, Execution, ExecutionLog, ExecutionStage, ExecutionStatus, Project, ProjectMembership, Task, TaskStatus, User, UserRole
+
+
+async def get_task_project_id(task_id: int, session: AsyncSession) -> int | None:
+    """Get the project_id for a task."""
+    from sqlalchemy import select
+    result = await session.execute(select(Task.project_id).where(Task.id == task_id))
+    return result.scalar_one_or_none()
+
+
+async def get_execution_project_id(execution_id: int, session: AsyncSession) -> int | None:
+    """Get the project_id for an execution via its task."""
+    from sqlalchemy import select
+    result = await session.execute(
+        select(Task.project_id).join(Execution).where(Execution.id == execution_id)
+    )
+    return result.scalar_one_or_none()
+
+
+# Remove the custom dependencies, use check_project_access directly in endpoints
+# async def verify_task_project_access(...)
+# async def verify_execution_project_access(...)
 
 
 class ProjectCreate(BaseModel):
@@ -34,9 +55,12 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 async def create_project(
     project_data: ProjectCreate,
     session: AsyncSession = Depends(get_async_session),
-    api_key: str = Depends(verify_api_key),
+    user: User = Depends(require_user),
 ) -> dict[str, Any]:
-    """Create a new project."""
+    """Create a new project.
+    
+    Only authenticated users can create projects. The user becomes an ADMIN member of the project.
+    """
     project = Project(
         name=project_data.name,
         description=project_data.description,
@@ -44,6 +68,15 @@ async def create_project(
         default_branch=project_data.default_branch,
     )
     session.add(project)
+    await session.flush()
+    
+    # Add the creator as ADMIN member
+    membership = ProjectMembership(
+        project_id=project.id,
+        user_id=user.id,
+        role=UserRole.ADMIN,
+    )
+    session.add(membership)
     await session.commit()
     await session.refresh(project)
 
@@ -125,7 +158,7 @@ task_router = APIRouter(prefix="/tasks", tags=["tasks"])
 async def get_task(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
-    api_key: str = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get task status, latest stage, and summary."""
     task = await session.get(
@@ -138,6 +171,16 @@ async def get_task(
     )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Verify project access
+    user = None
+    if api_key.owner_id:
+        from sqlalchemy import select
+        from devbridge.models import User
+        stmt = select(User).where(User.id == api_key.owner_id, User.is_active == True)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+    await _check_project_access_impl(task.project_id, api_key, user, session)
 
     # Get latest execution
     latest_execution = None
@@ -163,7 +206,7 @@ async def get_task(
 async def get_task_executions(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
-    api_key: str = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get all executions for a task with stage attempts and results."""
     task = await session.get(
@@ -173,6 +216,16 @@ async def get_task_executions(
     )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Verify project access
+    user = None
+    if api_key.owner_id:
+        from sqlalchemy import select
+        from devbridge.models import User
+        stmt = select(User).where(User.id == api_key.owner_id, User.is_active == True)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+    await _check_project_access_impl(task.project_id, api_key, user, session)
 
     executions = []
     for execution in sorted(task.executions, key=lambda e: e.created_at):
@@ -217,12 +270,27 @@ async def get_execution_logs(
     cursor: int | None = None,
     limit: int = 100,
     session: AsyncSession = Depends(get_async_session),
-    api_key: str = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get ordered progress events for an execution with cursor pagination."""
-    execution = await session.get(Execution, execution_id)
+    from sqlalchemy.orm import selectinload
+    execution = await session.get(
+        Execution,
+        execution_id,
+        options=[selectinload(Execution.task).selectinload(Task.project)],
+    )
     if not execution:
         raise HTTPException(status_code=404, detail="Execution not found")
+    
+    # Verify project access via the execution's task
+    user = None
+    if api_key.owner_id:
+        from sqlalchemy import select
+        from devbridge.models import User
+        stmt = select(User).where(User.id == api_key.owner_id, User.is_active == True)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+    await _check_project_access_impl(execution.task.project_id, api_key, user, session)
 
     from sqlalchemy import select as sa_select
     from devbridge.models import ExecutionLog
@@ -266,7 +334,7 @@ async def get_execution_logs(
 async def cancel_task(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
-    api_key: str = Depends(verify_api_key),
+    api_key: ApiKey = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Request cancellation of a task."""
     task = await session.get(
@@ -276,6 +344,16 @@ async def cancel_task(
     )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    
+    # Verify project access
+    user = None
+    if api_key.owner_id:
+        from sqlalchemy import select
+        from devbridge.models import User
+        stmt = select(User).where(User.id == api_key.owner_id, User.is_active == True)
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+    await _check_project_access_impl(task.project_id, api_key, user, session)
 
     # Find running/queued executions and mark as cancelled
     cancelled_count = 0

@@ -110,37 +110,29 @@ async def require_user(
 
 
 async def verify_worker_identity(
-    x_worker_id: Annotated[str | None, Header(alias="X-Worker-ID")] = None,
     authorization: Annotated[str | None, Header(alias="Authorization")] = None,
     session: AsyncSession = Depends(get_async_session),
 ) -> WorkerIdentity | None:
-    """Verify worker identity from X-Worker-ID header or API key."""
-    worker_id = x_worker_id
+    """Verify worker identity from Authorization header (Bearer token).
     
-    if not worker_id and authorization and authorization.startswith("Bearer "):
-        # Try to find worker by API key
-        api_key = authorization[7:]
-        key_hash = hash_api_key(api_key)
-        stmt = select(WorkerIdentity).join(ApiKey).where(
-            ApiKey.key_hash == key_hash,
-            WorkerIdentity.is_active == True,
-        )
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none()
+    X-Worker-ID header is no longer accepted for authentication.
+    Workers must authenticate using their API key via Authorization header.
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
     
-    if worker_id:
-        stmt = select(WorkerIdentity).where(
-            WorkerIdentity.worker_id == worker_id,
-            WorkerIdentity.is_active == True,
-        )
-        result = await session.execute(stmt)
-        worker = result.scalar_one_or_none()
-        if worker:
-            worker.last_seen_at = datetime.now(timezone.utc)
-            await session.commit()
-        return worker
-    
-    return None
+    api_key = authorization[7:]  # Remove "Bearer "
+    key_hash = hash_api_key(api_key)
+    stmt = select(WorkerIdentity).join(ApiKey).where(
+        ApiKey.key_hash == key_hash,
+        WorkerIdentity.is_active == True,
+    )
+    result = await session.execute(stmt)
+    worker = result.scalar_one_or_none()
+    if worker:
+        worker.last_seen_at = datetime.now(timezone.utc)
+        await session.commit()
+    return worker
 
 
 async def require_worker(
@@ -162,6 +154,16 @@ async def check_project_access(
     session: AsyncSession = Depends(get_async_session),
 ) -> Project:
     """Check if the authenticated user/key has access to a project."""
+    return await _check_project_access_impl(project_id, api_key, user, session)
+
+
+async def _check_project_access_impl(
+    project_id: int,
+    api_key: ApiKey,
+    user: User | None,
+    session: AsyncSession,
+) -> Project:
+    """Internal implementation of project access check."""
     stmt = select(Project).where(Project.id == project_id)
     result = await session.execute(stmt)
     project = result.scalar_one_or_none()
