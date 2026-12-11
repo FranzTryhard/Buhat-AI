@@ -51,7 +51,7 @@ def upgrade() -> None:
     sa.Column('project_id', sa.BigInteger(), nullable=False),
     sa.Column('title', sa.String(length=255), nullable=False),
     sa.Column('description', sa.Text(), nullable=True),
-    sa.Column('status', sa.Enum('PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'CANCELLED', name='task_status'), nullable=False),
+    sa.Column('status', sa.Enum('PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'CANCELLED', name='task_status', native_enum=False), nullable=False),
     sa.Column('priority', sa.SmallInteger(), nullable=False),
     sa.Column('is_archived', sa.Boolean(), nullable=False),
     sa.Column('archived_at', sa.DateTime(timezone=True), nullable=True),
@@ -65,7 +65,7 @@ def upgrade() -> None:
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('task_id', sa.BigInteger(), nullable=False),
     sa.Column('agent_id', sa.BigInteger(), nullable=True),
-    sa.Column('status', sa.Enum('QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED', name='execution_status'), nullable=False),
+    sa.Column('status', sa.Enum('QUEUED', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED', name='execution_status', native_enum=False), nullable=False),
     sa.Column('branch_name', sa.String(length=255), nullable=True),
     sa.Column('started_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('finished_at', sa.DateTime(timezone=True), nullable=True),
@@ -81,7 +81,7 @@ def upgrade() -> None:
     op.create_table('execution_logs',
     sa.Column('id', sa.BigInteger(), autoincrement=True, nullable=False),
     sa.Column('execution_id', sa.BigInteger(), nullable=False),
-    sa.Column('level', sa.Enum('DEBUG', 'INFO', 'WARNING', 'ERROR', name='log_level'), nullable=False),
+    sa.Column('level', sa.Enum('DEBUG', 'INFO', 'WARNING', 'ERROR', name='log_level', native_enum=False), nullable=False),
     sa.Column('message', sa.Text(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.ForeignKeyConstraint(['execution_id'], ['executions.id'], ondelete='CASCADE'),
@@ -98,8 +98,8 @@ def upgrade() -> None:
     sa.Column('title', sa.String(length=255), nullable=False),
     sa.Column('branch_name', sa.String(length=255), nullable=False),
     sa.Column('base_branch', sa.String(length=255), nullable=False),
-    sa.Column('status', sa.Enum('OPEN', 'MERGED', 'CLOSED', 'DRAFT', name='pull_request_status'), nullable=False),
-    sa.Column('approval_status', sa.Enum('PENDING', 'APPROVED', 'REJECTED', name='approval_status'), nullable=False),
+    sa.Column('status', sa.Enum('OPEN', 'MERGED', 'CLOSED', 'DRAFT', name='pull_request_status', native_enum=False), nullable=False),
+    sa.Column('approval_status', sa.Enum('PENDING', 'APPROVED', 'REJECTED', name='approval_status', native_enum=False), nullable=False),
     sa.Column('merged_at', sa.DateTime(timezone=True), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
     sa.Column('updated_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
@@ -134,14 +134,6 @@ def downgrade() -> None:
     op.drop_table('tasks')
     op.drop_table('projects')
     op.drop_table('agents')
-    # Drop PostgreSQL enum types created by this migration. Table drops above
-    # do not remove the types, so remove them explicitly on downgrade.
-    for enum_name in (
-        'task_status',
-        'execution_status',
-        'log_level',
-        'pull_request_status',
-        'approval_status',
-    ):
-        op.execute(sa.text(f'DROP TYPE IF EXISTS {enum_name}'))
+    # With native_enum=False, enum types are not created as native PostgreSQL types,
+    # so no explicit DROP TYPE needed on downgrade.
     # ### end Alembic commands ###

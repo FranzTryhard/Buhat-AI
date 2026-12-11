@@ -16,13 +16,18 @@ from alembic import context
 from devbridge.database import Base
 from devbridge import models
 from devbridge.config import settings
+
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
-config.set_main_option(
-    "sqlalchemy.url",
-    settings.DATABASE_URL.replace("%", "%%"),
-)
+
+# Only use settings.DATABASE_URL if no URL is already configured
+# This allows tests to override the URL via config.set_main_option()
+if not config.get_main_option("sqlalchemy.url"):
+    config.set_main_option(
+        "sqlalchemy.url",
+        settings.DATABASE_URL.replace("%", "%%"),
+    )
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

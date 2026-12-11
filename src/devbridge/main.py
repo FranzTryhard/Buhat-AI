@@ -3,12 +3,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from devbridge.async_database import close_db, init_db
+from devbridge.async_database import close_db
+from devbridge.routes import router as projects_router, task_router, execution_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_db()
+    # Note: Production should run Alembic migrations before startup.
+    # init_db() is not called here; use `alembic upgrade head` instead.
     yield
     await close_db()
 
@@ -19,6 +21,10 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    app.include_router(projects_router)
+    app.include_router(task_router)
+    app.include_router(execution_router)
 
     return app
 

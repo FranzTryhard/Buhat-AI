@@ -151,6 +151,11 @@ dev = [
     { name = "pytest-asyncio" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "greenlet" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "aiosqlite", marker = "extra == 'dev'", specifier = ">=0.20.0" },
@@ -168,6 +173,9 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0" },
 ]
 provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "greenlet", specifier = ">=3.5.6" }]
 
 [[package]]
 name = "fastapi"

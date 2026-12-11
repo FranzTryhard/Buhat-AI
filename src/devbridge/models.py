@@ -18,13 +18,13 @@ from enum import Enum as PyEnum
 from typing import Any
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
     Index,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -42,6 +42,7 @@ class TaskStatus(str, PyEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    HUMAN_ATTENTION = "human_attention"
 
 
 class ExecutionStatus(str, PyEnum):
@@ -50,6 +51,14 @@ class ExecutionStatus(str, PyEnum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class ExecutionStage(str, PyEnum):
+    PLANNING = "planning"
+    IMPLEMENTING = "implementing"
+    REVIEWING = "reviewing"
+    CORRECTING = "correcting"
+    COMPLETED = "completed"
 
 
 class LogLevel(str, PyEnum):
@@ -75,7 +84,7 @@ class ApprovalStatus(str, PyEnum):
 class Project(Base):
     __tablename__ = "projects"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     github_repo_url: Mapped[str | None] = mapped_column(String(512), unique=True)
@@ -106,9 +115,9 @@ class Project(Base):
 class Task(Base):
     __tablename__ = "tasks"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     project_id: Mapped[int] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("projects.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
@@ -116,7 +125,7 @@ class Task(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[TaskStatus] = mapped_column(
-        Enum(TaskStatus, name="task_status", native_enum=True),
+        Enum(TaskStatus, name="task_status", native_enum=False),
         nullable=False,
         default=TaskStatus.PENDING,
     )
@@ -148,7 +157,7 @@ class Task(Base):
 class Agent(Base):
     __tablename__ = "agents"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -174,29 +183,40 @@ class Agent(Base):
 class Execution(Base):
     __tablename__ = "executions"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     task_id: Mapped[int] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("tasks.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
     # Nullable so historical executions survive agent deletion (SET NULL).
     agent_id: Mapped[int | None] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("agents.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     status: Mapped[ExecutionStatus] = mapped_column(
-        Enum(ExecutionStatus, name="execution_status", native_enum=True),
+        Enum(ExecutionStatus, name="execution_status", native_enum=False),
         nullable=False,
         default=ExecutionStatus.QUEUED,
     )
+    stage: Mapped[ExecutionStage] = mapped_column(
+        Enum(ExecutionStage, name="execution_stage", native_enum=False),
+        nullable=False,
+        default=ExecutionStage.PLANNING,
+    )
+    attempt_number: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=1)
+    worker_identity: Mapped[str | None] = mapped_column(String(128))
+    lease_expiry: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     branch_name: Mapped[str | None] = mapped_column(String(255))
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_summary: Mapped[str | None] = mapped_column(Text)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    artifacts: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -221,15 +241,15 @@ class Execution(Base):
 class ExecutionLog(Base):
     __tablename__ = "execution_logs"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     execution_id: Mapped[int] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("executions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
     level: Mapped[LogLevel] = mapped_column(
-        Enum(LogLevel, name="log_level", native_enum=True),
+        Enum(LogLevel, name="log_level", native_enum=False),
         nullable=False,
     )
     message: Mapped[str] = mapped_column(Text, nullable=False)
@@ -247,37 +267,37 @@ class ExecutionLog(Base):
 class PullRequest(Base):
     __tablename__ = "pull_requests"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     # Nullable + SET NULL so PR records survive project archival/hard-delete.
     project_id: Mapped[int | None] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("projects.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     task_id: Mapped[int | None] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("tasks.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     execution_id: Mapped[int | None] = mapped_column(
-        BigInteger,
+        Integer,
         ForeignKey("executions.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
-    github_pr_number: Mapped[int | None] = mapped_column(BigInteger)
+    github_pr_number: Mapped[int | None] = mapped_column(Integer)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     branch_name: Mapped[str] = mapped_column(String(255), nullable=False)
     base_branch: Mapped[str] = mapped_column(String(255), nullable=False, default="main")
     status: Mapped[PullRequestStatus] = mapped_column(
-        Enum(PullRequestStatus, name="pull_request_status", native_enum=True),
+        Enum(PullRequestStatus, name="pull_request_status", native_enum=False),
         nullable=False,
         default=PullRequestStatus.OPEN,
     )
     approval_status: Mapped[ApprovalStatus] = mapped_column(
-        Enum(ApprovalStatus, name="approval_status", native_enum=True),
+        Enum(ApprovalStatus, name="approval_status", native_enum=False),
         nullable=False,
         default=ApprovalStatus.PENDING,
     )
