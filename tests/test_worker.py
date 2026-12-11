@@ -36,7 +36,7 @@ async def test_worker_auto_id() -> None:
 
 
 @ pytest.mark.asyncio
-async def test_recover_expired_leases_creates_retry(async_session) -> None:
+async def test_recover_expired_leases_creates_retry(async_session, test_session_factory) -> None:
     """Test that expired leases are recovered with a new queued execution."""
     # Create project, task, and an execution with expired lease
     project = Project(name="Test Project", description="Test")
@@ -70,15 +70,15 @@ async def test_recover_expired_leases_creates_retry(async_session) -> None:
         worker_id="recovery-worker",
         poll_interval=1,
         adapter=FakeAgentAdapter(delay=0.01),
+        session_factory=test_session_factory,
     )
 
     await worker._recover_expired_leases()
 
     # Verify the original execution is marked FAILED
-    # Create a fresh session to see changes from worker's session
-    from devbridge.async_database import AsyncSessionLocal
+    # Create a fresh session using test session factory to see changes from worker's session
     from sqlalchemy import select
-    async with AsyncSessionLocal() as verify_session:
+    async with test_session_factory() as verify_session:
         result = await verify_session.execute(select(Execution).where(Execution.id == exec_id))
         original_exec = result.scalar_one()
         assert original_exec.status == ExecutionStatus.FAILED
@@ -98,7 +98,7 @@ async def test_recover_expired_leases_creates_retry(async_session) -> None:
 
 
 @ pytest.mark.asyncio
-async def test_correction_flow_review_reject_correction_review(async_session) -> None:
+async def test_correction_flow_review_reject_correction_review(async_session, test_session_factory) -> None:
     """Test correction flow: rejected review -> correction -> review -> approve."""
     from devbridge.worker import TaskWorker
 
@@ -129,6 +129,7 @@ async def test_correction_flow_review_reject_correction_review(async_session) ->
         worker_id="test-worker",
         poll_interval=1,
         adapter=FakeAgentAdapter(delay=0.01),
+        session_factory=test_session_factory,
     )
 
     # Execute the execution - this will run through all stages
@@ -138,17 +139,16 @@ async def test_correction_flow_review_reject_correction_review(async_session) ->
 
     # Verify the task ended up in HUMAN_ATTENTION after max corrections
     from sqlalchemy import select
-    # Create a fresh session to see changes from worker's execution
-    from devbridge.async_database import AsyncSessionLocal
-    async with AsyncSessionLocal() as verify_session:
+    # Create a fresh session using test session factory to see changes from worker's execution
+    async with test_session_factory() as verify_session:
         result = await verify_session.execute(select(Task).where(Task.id == 300))
         task = result.scalar_one()
         # After 2 corrections and still rejected, should be HUMAN_ATTENTION
         assert task.status == TaskStatus.HUMAN_ATTENTION
 
 
-@pytest.mark.asyncio
-async def test_cancellation_after_adapter_returns(async_session) -> None:
+@ pytest.mark.asyncio
+async def test_cancellation_after_adapter_returns(async_session, test_session_factory) -> None:
     """Test that cancellation is checked after adapter returns."""
     from devbridge.worker import TaskWorker
 
@@ -174,6 +174,7 @@ async def test_cancellation_after_adapter_returns(async_session) -> None:
         worker_id="test-worker",
         poll_interval=1,
         adapter=FakeAgentAdapter(delay=0.01),
+        session_factory=test_session_factory,
     )
 
     # Manually cancel the execution before it runs
@@ -190,8 +191,8 @@ async def test_cancellation_after_adapter_returns(async_session) -> None:
     # (Full integration test would require running the worker loop)
 
 
-@pytest.mark.asyncio
-async def test_lease_renewal_during_adapter_call(async_session) -> None:
+@ pytest.mark.asyncio
+async def test_lease_renewal_during_adapter_call(async_session, test_session_factory) -> None:
     """Test that lease is renewed during long adapter calls."""
     from devbridge.worker import TaskWorker
 
@@ -219,6 +220,7 @@ async def test_lease_renewal_during_adapter_call(async_session) -> None:
         poll_interval=1,
         adapter=FakeAgentAdapter(delay=0.1),  # Longer delay
         lease_duration=1,  # Short lease to test renewal
+        session_factory=test_session_factory,
     )
 
     # This test verifies the lease renewal logic exists
@@ -234,7 +236,7 @@ async def test_max_corrections_reached_human_attention(async_session) -> None:
 
 
 @ pytest.mark.asyncio
-async def test_lease_expiry_creates_retry_execution(async_session) -> None:
+async def test_lease_expiry_creates_retry_execution(async_session, test_session_factory) -> None:
     """Test that expired lease creates a retryable queued execution."""
     from devbridge.worker import TaskWorker
 
@@ -267,15 +269,15 @@ async def test_lease_expiry_creates_retry_execution(async_session) -> None:
         worker_id="recovery-worker",
         poll_interval=1,
         adapter=FakeAgentAdapter(delay=0.01),
+        session_factory=test_session_factory,
     )
 
     await worker._recover_expired_leases()
 
     # Verify a new QUEUED execution was created for retry
-    # Create a fresh session to see changes from worker's session
-    from devbridge.async_database import AsyncSessionLocal
+    # Create a fresh session using test session factory to see changes from worker's session
     from sqlalchemy import select
-    async with AsyncSessionLocal() as verify_session:
+    async with test_session_factory() as verify_session:
         result = await verify_session.execute(
             select(Execution).where(Execution.task_id == task.id)
         )

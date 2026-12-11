@@ -34,6 +34,7 @@ class TaskWorker:
         heartbeat_interval: int = 30,  # 30 seconds
         poll_interval: int = 5,  # 5 seconds
         adapter: FakeAgentAdapter | None = None,
+        session_factory: Any | None = None,
     ):
         """Initialize the worker.
 
@@ -43,12 +44,14 @@ class TaskWorker:
             heartbeat_interval: Heartbeat update interval in seconds
             poll_interval: How often to poll for new work in seconds
             adapter: Agent adapter to use for execution
+            session_factory: Optional async session factory for database access (uses production by default)
         """
         self.worker_id = worker_id or f"worker-{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
         self.lease_duration = lease_duration
         self.heartbeat_interval = heartbeat_interval
         self.poll_interval = poll_interval
         self.adapter = adapter or FakeAgentAdapter()
+        self._session_factory = session_factory or AsyncSessionLocal
         self._running = False
         self._current_execution_id: int | None = None
 
@@ -79,7 +82,7 @@ class TaskWorker:
 
     async def _recover_expired_leases(self) -> None:
         """Recover executions with expired leases."""
-        async with AsyncSessionLocal() as session:
+        async with self._session_factory() as session:
             now = datetime.now(timezone.utc)
             # Find executions that are RUNNING but lease has expired
             stmt = select(Execution).where(
@@ -123,7 +126,7 @@ class TaskWorker:
 
     async def _claim_and_execute(self) -> None:
         """Claim a queued execution and run it."""
-        async with AsyncSessionLocal() as session:
+        async with self._session_factory() as session:
             # Try to claim a queued execution
             execution = await self._claim_next_execution(session)
 
@@ -407,7 +410,7 @@ class TaskWorker:
 
     async def _release_lease(self, execution_id: int) -> None:
         """Release the lease on an execution (mark as interrupted)."""
-        async with AsyncSessionLocal() as session:
+        async with self._session_factory() as session:
             stmt = (
                 update(Execution)
                 .where(Execution.id == execution_id)
@@ -438,7 +441,7 @@ class TaskWorker:
 
     async def _log_error(self, message: str) -> None:
         """Log a worker-level error."""
-        async with AsyncSessionLocal() as session:
+        async with self._session_factory() as session:
             # For worker errors, we could create a system log or just print
             print(f"[WORKER ERROR] {message}")
 

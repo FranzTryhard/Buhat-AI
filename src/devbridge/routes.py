@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from devbridge.async_database import get_async_session
+from devbridge.auth import check_project_access, verify_api_key
 from devbridge.models import Execution, ExecutionLog, ExecutionStage, ExecutionStatus, Project, Task, TaskStatus
 
 
@@ -33,6 +34,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 async def create_project(
     project_data: ProjectCreate,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Create a new project."""
     project = Project(
@@ -62,16 +64,13 @@ async def create_task(
     project_id: int,
     task_data: TaskCreate,
     session: AsyncSession = Depends(get_async_session),
+    project: Project = Depends(check_project_access),
 ) -> dict[str, Any]:
     """Create a task and queue its first execution.
 
     Returns 202 Accepted with task and execution details.
     """
-    # Verify project exists
-    project = await session.get(Project, project_id)
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
-
+    # Project access verified by check_project_access dependency
     # Create task
     task = Task(
         project_id=project_id,
@@ -126,6 +125,7 @@ task_router = APIRouter(prefix="/tasks", tags=["tasks"])
 async def get_task(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get task status, latest stage, and summary."""
     task = await session.get(
@@ -163,6 +163,7 @@ async def get_task(
 async def get_task_executions(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get all executions for a task with stage attempts and results."""
     task = await session.get(
@@ -216,6 +217,7 @@ async def get_execution_logs(
     cursor: int | None = None,
     limit: int = 100,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Get ordered progress events for an execution with cursor pagination."""
     execution = await session.get(Execution, execution_id)
@@ -264,6 +266,7 @@ async def get_execution_logs(
 async def cancel_task(
     task_id: int,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Request cancellation of a task."""
     task = await session.get(

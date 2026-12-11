@@ -5,10 +5,10 @@ from httpx import AsyncClient
 
 
 @pytest.mark.asyncio
-async def test_create_task(async_client: AsyncClient) -> None:
+async def test_create_task(auth_client: AsyncClient) -> None:
     """Test creating a task via POST /projects/{project_id}/tasks."""
     # First create a project
-    project_response = await async_client.post(
+    project_response = await auth_client.post(
         "/projects/",
         json={"name": "Test Project", "description": "A test project"},
     )
@@ -16,7 +16,7 @@ async def test_create_task(async_client: AsyncClient) -> None:
     project = project_response.json()
 
     # Create a task
-    response = await async_client.post(
+    response = await auth_client.post(
         f"/projects/{project['id']}/tasks",
         json={"title": "Test Task", "description": "A test task", "priority": 5},
     )
@@ -41,9 +41,9 @@ async def test_create_task(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_task_project_not_found(async_client: AsyncClient) -> None:
+async def test_create_task_project_not_found(auth_client: AsyncClient) -> None:
     """Test creating a task with non-existent project returns 404."""
-    response = await async_client.post(
+    response = await auth_client.post(
         "/projects/99999/tasks",
         json={"title": "Test Task"},
     )
@@ -51,16 +51,16 @@ async def test_create_task_project_not_found(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_task(async_client: AsyncClient) -> None:
+async def test_get_task(auth_client: AsyncClient) -> None:
     """Test getting task status via GET /tasks/{task_id}."""
     # Create project and task
-    project_response = await async_client.post(
+    project_response = await auth_client.post(
         "/projects/",
         json={"name": "Test Project"},
     )
     project = project_response.json()
 
-    task_response = await async_client.post(
+    task_response = await auth_client.post(
         f"/projects/{project['id']}/tasks",
         json={"title": "Test Task", "description": "Task description"},
     )
@@ -68,7 +68,7 @@ async def test_get_task(async_client: AsyncClient) -> None:
     task_id = task_data["task"]["id"]
 
     # Get task status
-    response = await async_client.get(f"/tasks/{task_id}")
+    response = await auth_client.get(f"/tasks/{task_id}")
     assert response.status_code == 200
     task = response.json()
 
@@ -83,20 +83,20 @@ async def test_get_task(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_task_not_found(async_client: AsyncClient) -> None:
+async def test_get_task_not_found(auth_client: AsyncClient) -> None:
     """Test getting non-existent task returns 404."""
-    response = await async_client.get("/tasks/99999")
+    response = await auth_client.get("/tasks/99999")
     assert response.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_get_task_executions(async_client: AsyncClient) -> None:
+async def test_get_task_executions(auth_client: AsyncClient) -> None:
     """Test getting task executions via GET /tasks/{task_id}/executions."""
     # Create project and task
-    project_response = await async_client.post("/projects/", json={"name": "Test Project"})
+    project_response = await auth_client.post("/projects/", json={"name": "Test Project"})
     project = project_response.json()
 
-    task_response = await async_client.post(
+    task_response = await auth_client.post(
         f"/projects/{project['id']}/tasks",
         json={"title": "Test Task"},
     )
@@ -104,7 +104,7 @@ async def test_get_task_executions(async_client: AsyncClient) -> None:
     task_id = task_data["task"]["id"]
 
     # Get executions
-    response = await async_client.get(f"/tasks/{task_id}/executions")
+    response = await auth_client.get(f"/tasks/{task_id}/executions")
     assert response.status_code == 200
     data = response.json()
 
@@ -121,13 +121,13 @@ async def test_get_task_executions(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_execution_logs(async_client: AsyncClient) -> None:
+async def test_get_execution_logs(auth_client: AsyncClient) -> None:
     """Test getting execution logs via GET /executions/{execution_id}/logs."""
     # Create project and task
-    project_response = await async_client.post("/projects/", json={"name": "Test Project"})
+    project_response = await auth_client.post("/projects/", json={"name": "Test Project"})
     project = project_response.json()
 
-    task_response = await async_client.post(
+    task_response = await auth_client.post(
         f"/projects/{project['id']}/tasks",
         json={"title": "Test Task"},
     )
@@ -135,7 +135,7 @@ async def test_get_execution_logs(async_client: AsyncClient) -> None:
     execution_id = task_data["execution"]["id"]
 
     # Get logs
-    response = await async_client.get(f"/executions/{execution_id}/logs")
+    response = await auth_client.get(f"/executions/{execution_id}/logs")
     assert response.status_code == 200
     data = response.json()
 
@@ -146,13 +146,13 @@ async def test_get_execution_logs(async_client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancel_task(async_client: AsyncClient) -> None:
+async def test_cancel_task(auth_client: AsyncClient) -> None:
     """Test cancelling a task via POST /tasks/{task_id}/cancel."""
     # Create project and task
-    project_response = await async_client.post("/projects/", json={"name": "Test Project"})
+    project_response = await auth_client.post("/projects/", json={"name": "Test Project"})
     project = project_response.json()
 
-    task_response = await async_client.post(
+    task_response = await auth_client.post(
         f"/projects/{project['id']}/tasks",
         json={"title": "Test Task"},
     )
@@ -160,7 +160,7 @@ async def test_cancel_task(async_client: AsyncClient) -> None:
     task_id = task_data["task"]["id"]
 
     # Cancel task
-    response = await async_client.post(f"/tasks/{task_id}/cancel")
+    response = await auth_client.post(f"/tasks/{task_id}/cancel")
     assert response.status_code == 200
     data = response.json()
 
@@ -169,15 +169,15 @@ async def test_cancel_task(async_client: AsyncClient) -> None:
     assert data["executions_cancelled"] == 1
 
     # Verify task is cancelled
-    get_response = await async_client.get(f"/tasks/{task_id}")
+    get_response = await auth_client.get(f"/tasks/{task_id}")
     assert get_response.json()["status"] == "cancelled"
 
 
 # Need to add project creation endpoint first
 @pytest.mark.asyncio
-async def test_project_creation(async_client: AsyncClient) -> None:
+async def test_project_creation(auth_client: AsyncClient) -> None:
     """Test creating a project."""
-    response = await async_client.post(
+    response = await auth_client.post(
         "/projects/",
         json={"name": "Test Project", "description": "A test project"},
     )

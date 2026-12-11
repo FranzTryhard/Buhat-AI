@@ -66,8 +66,9 @@ def test_migration_upgrade_head(sync_engine):
     tables = inspector.get_table_names()
     
     expected_tables = {
-        "projects", "tasks", "agents", "executions", 
-        "execution_logs", "pull_requests", "alembic_version"
+        "projects", "tasks", "agents", "executions",
+        "execution_logs", "pull_requests", "alembic_version",
+        "users", "api_keys", "project_memberships", "worker_identities"
     }
     
     for table in expected_tables:
@@ -78,8 +79,8 @@ def test_migration_upgrade_head(sync_engine):
         result = conn.execute(text("SELECT version_num FROM alembic_version"))
         version = result.scalar()
         assert version is not None
-        # Should be the latest migration (f955cd3f472d or 22bab261e418)
-        assert version in ("f955cd3f472d", "22bab261e418")
+        # Should be the latest migration (62d59e82d062 - authentication models)
+        assert version == "62d59e82d062"
 
 
 def test_migration_upgrade_downgrade(sync_engine):

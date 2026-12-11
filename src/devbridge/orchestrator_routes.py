@@ -7,6 +7,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from devbridge.async_database import get_async_session
+from devbridge.auth import check_project_access, verify_api_key
+from devbridge.models import Project
 from devbridge.orchestrator import HermesOrchestrator, create_orchestrator_from_config
 
 orchestrator_router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
@@ -31,6 +33,7 @@ class OrchestrateResponse(BaseModel):
 async def orchestrate_request(
     request: OrchestrateRequest,
     session: AsyncSession = Depends(get_async_session),
+    api_key: str = Depends(verify_api_key),
 ) -> dict[str, Any]:
     """Submit a user request for orchestration.
     
@@ -72,12 +75,13 @@ async def orchestrate_request(
 async def get_orchestration_status(
     project_id: int,
     session: AsyncSession = Depends(get_async_session),
+    project: Project = Depends(check_project_access),
 ) -> dict[str, Any]:
     """Get status of all tasks in an orchestration project."""
-    from sqlalchemy import select
     from sqlalchemy.orm import selectinload
-    from devbridge.models import Project, Task, TaskStatus
-    
+    from devbridge.models import Task, TaskStatus
+
+    # Project access verified by check_project_access dependency
     project = await session.get(
         Project,
         project_id,
