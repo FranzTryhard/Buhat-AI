@@ -1,0 +1,127 @@
+"""API routes for Hermes orchestrator."""
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from devbridge.async_database import get_async_session
+from devbridge.orchestrator import HermesOrchestrator, create_orchestrator_from_config
+
+orchestrator_router = APIRouter(prefix="/orchestrator", tags=["orchestrator"])
+
+
+class OrchestrateRequest(BaseModel):
+    """Request to orchestrate a user request."""
+    project_name: str
+    project_description: str | None = None
+    user_request: str
+
+
+class OrchestrateResponse(BaseModel):
+    """Response from orchestration initiation."""
+    project_id: int
+    project_name: str
+    task_ids: list[int]
+    message: str
+
+
+@orchestrator_router.post("/orchestrate", status_code=status.HTTP_202_ACCEPTED)
+async def orchestrate_request(
+    request: OrchestrateRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> dict[str, Any]:
+    """Submit a user request for orchestration.
+    
+    This will:
+    1. Create or find the project
+    2. Decompose the request into tasks
+    3. Create tasks and queue initial executions
+    4. Return task IDs for tracking
+    
+    The actual execution is handled by the background worker.
+    """
+    orchestrator = await create_orchestrator_from_config(session)
+    
+    # Decompose the request
+    decomposition = await orchestrator.decompose_request(
+        user_request=request.user_request,
+        project_context={"name": request.project_name},
+    )
+    
+    # Create project and tasks
+    project, tasks = await orchestrator.create_project_and_tasks(
+        session=session,
+        project_name=request.project_name,
+        project_description=request.project_description,
+        subtasks=decomposition.subtasks,
+    )
+    
+    task_ids = [task.id for task in tasks]
+    
+    return {
+        "project_id": project.id,
+        "project_name": project.name,
+        "task_ids": task_ids,
+        "message": f"Orchestration started for {len(tasks)} task(s). Worker will process executions.",
+    }
+
+
+@orchestrator_router.get("/projects/{project_id}/status")
+async def get_orchestration_status(
+    project_id: int,
+    session: AsyncSession = Depends(get_async_session),
+) -> dict[str, Any]:
+    """Get status of all tasks in an orchestration project."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+    from devbridge.models import Project, Task, TaskStatus
+    
+    project = await session.get(
+        Project,
+        project_id,
+        options=[
+            selectinload(Project.tasks).selectinload(Task.executions)
+        ],
+    )
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    
+    tasks_status = []
+    for task in project.tasks:
+        latest_execution = None
+        if task.executions:
+            latest_execution = max(task.executions, key=lambda e: e.created_at)
+        
+        tasks_status.append({
+            "task_id": task.id,
+            "title": task.title,
+            "status": task.status.value,
+            "latest_stage": latest_execution.stage.value if latest_execution else None,
+            "latest_status": latest_execution.status.value if latest_execution else None,
+        })
+    
+    # Overall status
+    all_completed = all(t["status"] == TaskStatus.COMPLETED.value for t in tasks_status)
+    any_failed = any(t["status"] == TaskStatus.FAILED.value for t in tasks_status)
+    any_human_attention = any(t["status"] == TaskStatus.HUMAN_ATTENTION.value for t in tasks_status)
+    any_in_progress = any(t["status"] == TaskStatus.IN_PROGRESS.value for t in tasks_status)
+    
+    if all_completed:
+        overall = "completed"
+    elif any_human_attention:
+        overall = "human_attention"
+    elif any_failed:
+        overall = "failed"
+    elif any_in_progress:
+        overall = "in_progress"
+    else:
+        overall = "pending"
+    
+    return {
+        "project_id": project.id,
+        "project_name": project.name,
+        "overall_status": overall,
+        "tasks": tasks_status,
+    }

@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from devbridge.async_database import close_db
 from devbridge.routes import router as projects_router, task_router, execution_router
+from devbridge.orchestrator_routes import orchestrator_router
 
 
 @asynccontextmanager
@@ -25,6 +26,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(task_router)
     app.include_router(execution_router)
+    app.include_router(orchestrator_router)
 
     return app
 

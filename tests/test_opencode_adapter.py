@@ -5,7 +5,7 @@ Run with: pytest tests/test_opencode_adapter.py -v -k "not slow" for quick tests
 Run with: pytest tests/test_opencode_adapter.py -v for full integration tests
 """
 
-import os
+import shutil
 import pytest
 import tempfile
 from pathlib import Path
@@ -18,8 +18,6 @@ pytestmark = pytest.mark.skipif(
     not shutil.which("opencode"),
     reason="OpenCode CLI not installed",
 )
-
-import shutil
 
 
 @pytest.mark.asyncio
