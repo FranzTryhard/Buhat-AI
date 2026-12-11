@@ -1,0 +1,220 @@
+# BUHAT-AI CI/CD Pipeline
+# Runs on pushes and pull requests to main branch
+# Uses Python 3.14, uv for dependency management, PostgreSQL for CI
+# Reports skipped and deselected tests separately
+
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.14"
+  UV_VERSION: "0.5.0"
+  DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/buhat_ai_test"
+  PYTHONPATH: "${{ github.workspace }}/src"
+
+jobs:
+  test:
+    name: Test Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: buhat_ai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d buhat_ai_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "uv"
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/${{ env.UV_VERSION }}/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Cache uv dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --all-extras
+
+      - name: Wait for PostgreSQL
+        run: |
+          for i in {1..30}; do
+            if pg_isready -h localhost -p 5432 -U postgres -d buhat_ai_test; then
+              echo "PostgreSQL is ready"
+              exit 0
+            fi
+            echo "Waiting for PostgreSQL... ($i/30)"
+            sleep 1
+          done
+          echo "PostgreSQL failed to start"
+          exit 1
+
+      - name: Run Alembic migrations
+        run: |
+          .venv/Scripts/python -m alembic upgrade head
+
+      - name: Verify migration state
+        run: |
+          uv run alembic current
+
+      - name: Run test suite
+        run: |
+          uv run pytest -v --tb=short \
+            -k "not integration" \
+            --junitxml=test-results.xml \
+            2>&1 | tee pytest-output.txt
+
+      - name: Extract test summary
+        if: always()
+        run: |
+          echo "=== Test Summary ==="
+          if [ -f pytest-output.txt ]; then
+            grep -E "(passed|failed|skipped|deselected|error)" pytest-output.txt | tail -5 || true
+          fi
+
+      - name: Report skipped tests
+        if: always()
+        run: |
+          echo "=== Skipped Tests ==="
+          if [ -f pytest-output.txt ]; then
+            grep -i "skipped" pytest-output.txt | head -20 || echo "No skipped tests found"
+          fi
+
+      - name: Report deselected tests
+        if: always()
+        run: |
+          echo "=== Deselected Tests ==="
+          if [ -f pytest-output.txt ]; then
+            grep -i "deselected" pytest-output.txt | head -20 || echo "No deselected tests found"
+          fi
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results.xml
+          retention-days: 7
+
+      - name: Upload pytest output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-output
+          path: pytest-output.txt
+          retention-days: 7
+
+  migration-check:
+    name: Migration Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: buhat_ai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d buhat_ai_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "uv"
+
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/${{ env.UV_VERSION }}/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install dependencies
+        run: |
+          uv sync --frozen --all-extras
+
+      - name: Wait for PostgreSQL
+        run: |
+          for i in {1..30}; do
+            if pg_isready -h localhost -p 5432 -U postgres -d buhat_ai_test; then
+              echo "PostgreSQL is ready"
+              exit 0
+            fi
+            echo "Waiting for PostgreSQL... ($i/30)"
+            sleep 1
+          done
+          echo "PostgreSQL failed to start"
+          exit 1
+
+      - name: Run Alembic migrations (upgrade only)
+        run: |
+          .venv/Scripts/python -m alembic upgrade head
+
+      - name: Verify migration state
+        run: |
+          .venv/Scripts/python -m alembic current
+
+      - name: Verify migration history
+        run: |
+          .venv/Scripts/python -m alembic history --verbose
+
+  # Documentation for SQLite limitations
+  sqlite-limitations:
+    name: SQLite Limitations Note
+    runs-on: ubuntu-latest
+    steps:
+      - name: Document SQLite limitations
+        run: |
+          echo "=== SQLite Limitations Documentation ==="
+          echo ""
+          echo "This project uses SQLite for local development and testing, but PostgreSQL in production."
+          echo ""
+          echo "Known SQLite limitations vs PostgreSQL:"
+          echo "1. ENUM types: SQLite stores enums as TEXT, PostgreSQL uses native ENUM types"
+          echo "2. DateTime precision: SQLite has second precision, PostgreSQL has microsecond"
+          echo "3. Concurrent writes: SQLite locks entire database, PostgreSQL supports MVCC"
+          echo "4. Foreign keys: SQLite requires PRAGMA foreign_keys=ON"
+          echo "5. CHECK constraints: Limited enforcement in SQLite"
+          echo "6. JSONB: SQLite stores as TEXT, PostgreSQL has native JSONB with indexing"
+          echo ""
+          echo "Migration tests run against PostgreSQL in CI to catch PostgreSQL-specific issues."
+          echo "Local development with SQLite may not catch all PostgreSQL-specific issues."
