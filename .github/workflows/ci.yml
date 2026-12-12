@@ -73,7 +73,7 @@ jobs:
 
       - name: Run Alembic migrations
         run: |
-          .venv/Scripts/python -m alembic upgrade head
+          uv run alembic upgrade head
 
       - name: Verify migration state
         run: |
@@ -181,15 +181,15 @@ jobs:
 
       - name: Run Alembic migrations (upgrade only)
         run: |
-          .venv/Scripts/python -m alembic upgrade head
+          uv run alembic upgrade head
 
       - name: Verify migration state
         run: |
-          .venv/Scripts/python -m alembic current
+          uv run alembic current
 
       - name: Verify migration history
         run: |
-          .venv/Scripts/python -m alembic history --verbose
+          uv run alembic history --verbose
 
   # Documentation for SQLite limitations
   sqlite-limitations:
